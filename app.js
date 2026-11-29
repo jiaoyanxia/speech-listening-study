@@ -91,11 +91,11 @@ async function loadMaterials() {
   const response = await fetch("materials.csv", { cache: "no-store" });
   if (!response.ok) throw new Error(`materials.csv returned ${response.status}`);
   const materials = parseCsv(await response.text());
-  const required = ["id", "phase", "sentence", "keyword_1", "keyword_2", "keyword_3", "keyword_4", "keyword_5", "sentence_audio", "ssn_audio", "ssn_snr_db", "competing_speech_audio", "competing_speech_snr_db", "forced_masker"];
+  const required = ["id", "phase", "target_gender", "masker_gender", "sentence", "keyword_1", "keyword_2", "keyword_3", "keyword_4", "keyword_5", "sentence_audio", "ssn_audio", "ssn_snr_db", "competing_speech_audio", "competing_speech_snr_db", "forced_masker"];
   if (!materials.length || required.some((key) => !(key in materials[0]))) throw new Error("materials.csv is empty or is missing a required column.");
   state.materials = materials;
-  state.practice = assignMaskers(materials.filter((item) => item.phase.toLowerCase() === "practice"));
-  state.optionalPractice = assignMaskers(materials.filter((item) => item.phase.toLowerCase() === "optional_practice"));
+  state.practice = materials.filter((item) => item.phase.toLowerCase() === "practice").map((item) => ({ ...item, assigned_masker: item.forced_masker }));
+  state.optionalPractice = materials.filter((item) => item.phase.toLowerCase() === "optional_practice").map((item) => ({ ...item, assigned_masker: item.forced_masker }));
   state.main = assignMaskers(materials.filter((item) => item.phase.toLowerCase() === "main"));
   if (!state.practice.length || !state.main.length) throw new Error("Add at least one practice row and one main row to materials.csv.");
 }
@@ -258,11 +258,16 @@ function currentTrial() { return state.queue[state.trialIndex]; }
 
 function renderTrial() {
   const trial = currentTrial();
+  if (!trial) {
+    finishExperiment();
+    return;
+  }
   const label = state.phase === "main" ? "Main study" : state.phase === "optional_practice" ? "Additional practice" : "Practice";
   $("phaseLabel").textContent = label;
   $("trialCount").textContent = `${state.trialIndex + 1} of ${state.queue.length}`;
-  $("trialHeading").textContent = trial.assigned_masker === "CompetingSpeech" ? "Focus on the male speaker" : "Listen to the sentence";
-  $("trialStatus").textContent = trial.assigned_masker === "CompetingSpeech" ? "The male speaker is the target. Press play when you are ready." : "Press play when you are ready.";
+  const targetVoice = trial.target_gender === "female" ? "female" : "male";
+  $("trialHeading").textContent = trial.assigned_masker === "CompetingSpeech" ? `Focus on the ${targetVoice} speaker` : `Listen to the ${targetVoice} speaker`;
+  $("trialStatus").textContent = trial.assigned_masker === "CompetingSpeech" ? `The ${targetVoice} speaker is the target. Press play when you are ready.` : `The ${targetVoice} speaker is the target. Press play when you are ready.`;
   $("playButton").disabled = false;
   $("playButton").hidden = false;
   $("responseForm").hidden = true;
@@ -271,7 +276,6 @@ function renderTrial() {
   $("responseError").textContent = "";
   state.trialStartedAt = new Date();
   showScreen("trial"); updateProgress();
-  if (!trial) finishExperiment();
 }
 
 async function handlePlay() {
@@ -327,7 +331,10 @@ function saveResponse(event) {
     trial_id: trial.id,
     sentence: trial.sentence,
     sentence_audio: trial.sentence_audio,
+    target_gender: trial.target_gender,
+    experimental_condition: `${trial.target_gender}_${maskerSettings(trial).condition}`,
     masker_condition: maskerSettings(trial).condition,
+    masker_gender: trial.masker_gender,
     masker_audio: maskerSettings(trial).path,
     snr_db: maskerSettings(trial).snrDb,
     masker_offset_seconds: state.lastPlayback ? Number(state.lastPlayback.masker_offset_seconds.toFixed(3)) : "",
