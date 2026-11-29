@@ -120,6 +120,63 @@ function rms(buffer) {
   return Math.sqrt(sum / Math.max(samples, 1));
 }
 
+function activeSpeechRms(buffer) {
+  const sampleRate = buffer.sampleRate;
+  const frameSize = Math.max(1, Math.round(sampleRate * 0.01));
+  let maximum = 0;
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < data.length; i += 1) maximum = Math.max(maximum, Math.abs(data[i]));
+  }
+
+  // Locate the first and last 10 ms frames containing speech. The relative
+  // threshold removes file padding without treating natural pauses as silence.
+  const threshold = Math.max(maximum * 0.01, 0.0001);
+  const totalFrames = Math.ceil(buffer.length / frameSize);
+  let firstActiveFrame = 0;
+  let lastActiveFrame = totalFrames - 1;
+  let foundFirst = false;
+
+  for (let frame = 0; frame < totalFrames; frame += 1) {
+    const start = frame * frameSize;
+    const end = Math.min(start + frameSize, buffer.length);
+    let framePeak = 0;
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+      const data = buffer.getChannelData(channel);
+      for (let i = start; i < end; i += 1) framePeak = Math.max(framePeak, Math.abs(data[i]));
+    }
+    if (framePeak >= threshold) {
+      if (!foundFirst) {
+        firstActiveFrame = frame;
+        foundFirst = true;
+      }
+      lastActiveFrame = frame;
+    }
+  }
+
+  if (!foundFirst) return rms(buffer);
+  const startSample = firstActiveFrame * frameSize;
+  const endSample = Math.min((lastActiveFrame + 1) * frameSize, buffer.length);
+  return rmsRange(buffer, startSample, endSample);
+}
+
+function rmsRange(buffer, startSample, endSample) {
+  let sum = 0, samples = 0;
+  const start = Math.max(0, Math.floor(startSample));
+  const end = Math.min(buffer.length, Math.ceil(endSample));
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let i = start; i < end; i += 1) { sum += data[i] * data[i]; samples += 1; }
+  }
+  return Math.sqrt(sum / Math.max(samples, 1));
+}
+
+function segmentRms(buffer, offsetSeconds, durationSeconds) {
+  const startSample = offsetSeconds * buffer.sampleRate;
+  const endSample = (offsetSeconds + durationSeconds) * buffer.sampleRate;
+  return rmsRange(buffer, startSample, endSample);
+}
+
 function peak(buffer) {
   let maximum = 0;
   for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
@@ -143,8 +200,17 @@ async function playMixedAudio(trial) {
   const maskerOnset = isCompetingSpeech ? 0.5 : 0;
   const segmentDuration = isCompetingSpeech ? sentenceBuffer.duration : sentenceBuffer.duration + 1;
   if (maskerBuffer.duration < segmentDuration) throw new Error(`${masker.path} must be at least ${segmentDuration.toFixed(1)} seconds long`);
-  const speechRms = Math.max(rms(sentenceBuffer), 0.000001);
-  const noiseRms = Math.max(rms(maskerBuffer), 0.000001);
+  const maximumOffset = maskerBuffer.duration - segmentDuration;
+  const previousOffsets = state.usedMaskerOffsets[masker.path] || [];
+  let maskerOffset = Math.random() * maximumOffset;
+  for (let attempt = 0; attempt < 20 && previousOffsets.some((offset) => Math.abs(offset - maskerOffset) < segmentDuration); attempt += 1) {
+    maskerOffset = Math.random() * maximumOffset;
+  }
+  previousOffsets.push(maskerOffset);
+  state.usedMaskerOffsets[masker.path] = previousOffsets;
+
+  const speechRms = Math.max(activeSpeechRms(sentenceBuffer), 0.000001);
+  const noiseRms = Math.max(segmentRms(maskerBuffer, maskerOffset, segmentDuration), 0.000001);
   const snrDb = masker.snrDb;
   if (!Number.isFinite(snrDb)) throw new Error(`Invalid SNR for ${masker.condition}`);
   const relativeMaskerGain = (speechRms / noiseRms) / Math.pow(10, snrDb / 20);
@@ -155,14 +221,6 @@ async function playMixedAudio(trial) {
   sentenceSource.connect(sentenceGain).connect(ctx.destination);
   maskerSource.connect(maskerGain).connect(ctx.destination);
   const startAt = ctx.currentTime + 0.08;
-  const maximumOffset = maskerBuffer.duration - segmentDuration;
-  const previousOffsets = state.usedMaskerOffsets[masker.path] || [];
-  let maskerOffset = Math.random() * maximumOffset;
-  for (let attempt = 0; attempt < 20 && previousOffsets.some((offset) => Math.abs(offset - maskerOffset) < segmentDuration); attempt += 1) {
-    maskerOffset = Math.random() * maximumOffset;
-  }
-  previousOffsets.push(maskerOffset);
-  state.usedMaskerOffsets[masker.path] = previousOffsets;
   state.lastPlayback = {
     masker_offset_seconds: maskerOffset,
     masker_segment_seconds: segmentDuration,
