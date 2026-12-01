@@ -271,7 +271,7 @@ function renderTrial() {
   $("playButton").disabled = false;
   $("playButton").hidden = false;
   $("responseForm").hidden = true;
-  $("effortSlider").value = 50; $("effortValue").value = 50;
+  $("effortSlider").value = 4; $("effortValue").value = 4;
   keywordInputs.forEach((input) => { input.value = ""; });
   $("responseError").textContent = "";
   state.trialStartedAt = new Date();
