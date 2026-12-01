@@ -203,9 +203,9 @@
         </fieldset>
         <fieldset class="effort-fieldset">
           <legend>How much effort did it take to understand this sentence?</legend>
-          <div class="range-labels"><span>No effort</span><span>Extreme effort</span></div>
-          <input id="effortSlider" type="range" min="0" max="100" step="1" value="50" aria-describedby="effortValue">
-          <output id="effortValue" for="effortSlider">50</output>
+          <div class="range-labels"><span>1 — No effort</span><span>7 — Extreme effort</span></div>
+          <input id="effortSlider" type="range" min="1" max="7" step="1" value="4" aria-describedby="effortValue">
+          <output id="effortValue" for="effortSlider">4</output>
         </fieldset>
         <p id="responseError" class="error" role="alert"></p>
         <button class="primary" type="submit">Save and continue</button>
